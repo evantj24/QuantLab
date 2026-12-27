@@ -27,7 +27,10 @@ def run_momentum_backtest(
     
     # Select the two price series and align their dates.
     
-    data = prices[[asset_ticker, benchmark_ticker]].dropna().copy()
+    data = data = pd.DataFrame({
+        "asset_price": prices[asset_ticker],
+        "benchmark_price": prices[benchmark_ticker]
+        }).dropna().copy()
     
     # Calculate daily returns.
     data["asset_return"] = data[asset_ticker].pct_change()
