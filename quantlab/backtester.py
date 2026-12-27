@@ -16,9 +16,6 @@ def run_momentum_backtest(
     if benchmark_ticker not in prices.columns:
         raise ValueError("Benchmark ticker not found.")
 
-    if asset_ticker == benchmark_ticker:
-        raise ValueError("Asset and benchmark must differ.")
-
     if lookback_days <= 0:
         raise ValueError("Lookback period must be positive.")
 
