@@ -27,7 +27,7 @@ def run_momentum_backtest(
     
     # Select the two price series and align their dates.
     
-    data = data = pd.DataFrame({
+    data = pd.DataFrame({
         "asset_price": prices[asset_ticker],
         "benchmark_price": prices[benchmark_ticker]
         }).dropna().copy()

@@ -102,13 +102,20 @@ try:
             period
         )
         
-        prices = pd.concat(
-            [
-                asset_prices.rename(asset_ticker),
-                benchmark_prices.rename(benchmark_ticker)
-            ],
-            axis=1
-        ).dropna()
+        if asset_ticker == benchmark_ticker:
+
+            prices = asset_prices.rename(asset_ticker).to_frame()
+        else:
+
+            prices = pd.concat(
+                [
+                    asset_prices.rename(asset_ticker),
+                    benchmark_prices.rename(benchmark_ticker)
+                ],
+                axis=1
+            )
+
+        prices = prices.dropna()
         
 except Exception as error:
     
@@ -133,7 +140,7 @@ try:
 
 except(ValueError, KeyError) as error:
     
-    st.stop(f"Unable to run backtest: {error}")
+    st.error(f"Unable to run backtest: {error}")
     st.stop()
     
 
@@ -288,7 +295,7 @@ benchmark_col3.metric(
 st.subheader("Recent Strategy Data")
 
 display_columns = [
-    asset_ticker,
+    "asset_price",
     "momentum",
     "signal",
     "position",
