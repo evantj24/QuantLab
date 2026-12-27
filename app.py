@@ -84,11 +84,6 @@ if not asset_ticker:
     st.error("Please enter a stock ticker.")
     st.stop()
 
-if asset_ticker == benchmark_ticker:
-    st.error("Asset and benchmark must be different.")
-    st.stop()
-    
-    
 # --------------------------------------------------
 # RETRIEVE MARKET DATA
 # --------------------------------------------------
