@@ -31,17 +31,16 @@ def run_momentum_backtest(
         "asset_price": prices[asset_ticker],
         "benchmark_price": prices[benchmark_ticker]
         }).dropna().copy()
-    
-    # Calculate daily returns.
-    data["asset_return"] = data[asset_ticker].pct_change()
-    
-    data["benchmark_return"] = data[benchmark_ticker].pct_change()
-    
+        
+        # Calculate daily returns.
+    data["asset_return"] = data["asset_price"].pct_change()
+    data["benchmark_return"] = data["benchmark_price"].pct_change()
+
     # Calculate historical momentum.
     data["momentum"] = (
-        data[asset_ticker].pct_change(periods=lookback_days)
+        data["asset_price"].pct_change(periods=lookback_days)
     )
-    
+        
     # Generate trading signals.
     data["signal"] = (data["momentum"] > 0).astype(int)
     
