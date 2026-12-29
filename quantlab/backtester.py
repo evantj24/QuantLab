@@ -1,5 +1,134 @@
 import pandas as pd
 
+from quantlab.strategies import generate_momentum_signal
+
+
+def run_backtest(
+    prices: pd.DataFrame,
+    asset_ticker: str,
+    benchmark_ticker: str,
+    signals: pd.Series,
+    initial_capital: float = 100000.0,
+    transaction_cost: float = 0.001
+) -> pd.DataFrame:
+
+    # Check that the selected assets exist.
+    if asset_ticker not in prices.columns:
+        raise ValueError("Asset ticker not found.")
+
+    if benchmark_ticker not in prices.columns:
+        raise ValueError("Benchmark ticker not found.")
+
+    # Ensure that the price DataFrame has unique columns.
+    if not prices.columns.is_unique:
+        raise ValueError(
+            "Price DataFrame contains duplicate columns."
+        )
+
+    # Validate initial capital and transaction costs.
+    if initial_capital <= 0:
+        raise ValueError(
+            "Initial capital must be positive."
+        )
+
+    if not 0 <= transaction_cost < 1:
+        raise ValueError(
+            "Invalid transaction cost."
+        )
+
+    # Select the necessary price columns.
+    # If both tickers are identical, select the column only once.
+    if asset_ticker == benchmark_ticker:
+        data = prices[
+            [asset_ticker]
+        ].copy()
+
+    else:
+        data = prices[
+            [asset_ticker, benchmark_ticker]
+        ].copy()
+
+    # Remove dates with missing prices.
+    data = data.dropna().copy()
+
+    # Calculate daily asset returns.
+    data["asset_return"] = (
+        data[asset_ticker].pct_change()
+    )
+
+    # Calculate benchmark returns.
+    # When both tickers are identical, use the same returns.
+    if asset_ticker == benchmark_ticker:
+
+        data["benchmark_return"] = (
+            data["asset_return"]
+        )
+
+    else:
+
+        data["benchmark_return"] = (
+            data[benchmark_ticker].pct_change()
+        )
+
+    # Align trading signals with market data.
+    data["signal"] = signals.reindex(data.index)
+
+    # Remove observations without sufficient information.
+    data = data.dropna(
+        subset=[
+            "signal",
+            "asset_return",
+            "benchmark_return"
+        ]
+    ).copy()
+
+    if data.empty:
+        raise ValueError(
+            "Not enough data to run the backtest."
+        )
+
+    # Check that signals are either 0 or 1.
+    if not data["signal"].isin([0, 1]).all():
+        raise ValueError(
+            "Trading signals must contain only 0 or 1."
+        )
+
+    # Apply trading signals one trading day later.
+    data["position"] = (
+        data["signal"].shift(1).fillna(0).astype(int)
+    )
+
+    # Calculate the number of position changes.
+    data["trades"] = (
+        data["position"].diff().abs()
+    )
+
+    # Account for an initial entry, if applicable.
+    data.loc[data.index[0], "trades"] = abs(
+        data["position"].iloc[0]
+    )
+
+    # Calculate daily strategy returns after costs.
+    data["strategy_return"] = (
+        data["position"] * data["asset_return"]
+        - data["trades"] * transaction_cost
+    )
+
+    # Calculate strategy portfolio value.
+    data["strategy_equity"] = (
+        initial_capital
+        * (1 + data["strategy_return"]).cumprod()
+    )
+
+    # Calculate benchmark portfolio value.
+    data["benchmark_equity"] = (
+        initial_capital
+        * (1 + data["benchmark_return"]).cumprod()
+    )
+
+    return data
+
+
 def run_momentum_backtest(
     prices: pd.DataFrame,
     asset_ticker: str,
@@ -8,82 +137,32 @@ def run_momentum_backtest(
     initial_capital: float = 100000.0,
     transaction_cost: float = 0.001
 ) -> pd.DataFrame:
-    
-    # Check that the selected assets exist.
+
+    # Check that the asset exists.
     if asset_ticker not in prices.columns:
         raise ValueError("Asset ticker not found.")
 
-    if benchmark_ticker not in prices.columns:
-        raise ValueError("Benchmark ticker not found.")
-
-    if lookback_days <= 0:
-        raise ValueError("Lookback period must be positive.")
-
-    if initial_capital <= 0:
-        raise ValueError("Initial capital must be positive.")
-
-    if not 0 <= transaction_cost < 1:
-        raise ValueError("Invalid transaction cost.")
-    
-    # Select the two price series and align their dates.
-    
-    data = pd.DataFrame({
-        "asset_price": prices[asset_ticker],
-        "benchmark_price": prices[benchmark_ticker]
-        }).dropna().copy()
-        
-        # Calculate daily returns.
-    data["asset_return"] = data["asset_price"].pct_change()
-    data["benchmark_return"] = data["benchmark_price"].pct_change()
-
-    # Calculate historical momentum.
-    data["momentum"] = (
-        data["asset_price"].pct_change(periods=lookback_days)
+    # Generate momentum signals.
+    signals = generate_momentum_signal(
+        prices[asset_ticker],
+        lookback_days
     )
-        
-    # Generate trading signals.
-    data["signal"] = (data["momentum"] > 0).astype(int)
-    
-    # Apply the signal one trading day later.
-    data["position"] = data["signal"].shift(1).fillna(0)
-    
-    # Remove obeservations without sufficient historical information.
-    data = data.dropna(
-        subset=[
-            "asset_return",
-            "benchmark_return",
-            "momentum"
-        ]
-    ).copy()
-    
-    if data.empty:
-        raise ValueError("Not enough data to run the backtest.")
-    
-    # Calculate how much the portfolio position changes.
-    data["trades"] = data["position"].diff().abs()
-    
-    # Charge an entry cost if the simulation starts invested.
-    data.loc[data.index[0],"trades"] = abs(
-        data["position"].iloc[0]
-    )
-    
-    # Calculate the strategy's daily returns after costs.
-    data["strategy_return"] = (
-        data["position"] * data["asset_return"]
-        - data["trades"] * transaction_cost
-    )
-    
-    # Calculate the strategy's portfolio value.
-    data["strategy_equity"] = (
-        initial_capital
-        *(1+ data["strategy_return"]).cumprod()
-    )
-    
-    # Calculate the benchmark's portfolio value.
-    data["benchmark_equity"] = (
-        initial_capital
-        * (1 + data["benchmark_return"]).cumprod()
-    )
-    
-    return data
 
+    # Run the generic backtesting engine.
+    results = run_backtest(
+        prices=prices,
+        asset_ticker=asset_ticker,
+        benchmark_ticker=benchmark_ticker,
+        signals=signals,
+        initial_capital=initial_capital,
+        transaction_cost=transaction_cost
+    )
+
+    # Preserve the momentum column for analysis.
+    results["momentum"] = (
+        prices[asset_ticker]
+        .pct_change(periods=lookback_days)
+        .reindex(results.index)
+    )
+
+    return results
