@@ -97,3 +97,60 @@ def test_transaction_costs_reduce_performance():
         <
         results_without_costs["strategy_equity"].iloc[-1]
     )
+    
+import pandas as pd
+
+from quantlab.backtester import run_momentum_backtest
+
+
+def test_same_asset_and_benchmark():
+
+    # Create 180 artificial trading days.
+    dates = pd.date_range(
+        start="2023-01-01",
+        periods=180,
+        freq="B"
+    )
+
+    # Create one artificial stock.
+    prices = pd.DataFrame(
+        {
+            "TEST": [
+                100 + i for i in range(180)
+            ]
+        },
+        index=dates
+    )
+
+    # Use the same ticker for the asset and benchmark.
+    results = run_momentum_backtest(
+        prices=prices,
+        asset_ticker="TEST",
+        benchmark_ticker="TEST",
+        lookback_days=20,
+        initial_capital=10000,
+        transaction_cost=0.001
+    )
+
+    # Check that the backtest generated results.
+    assert not results.empty
+
+    # Both return columns must be identical.
+    pd.testing.assert_series_equal(
+        results["asset_return"],
+        results["benchmark_return"],
+        check_names=False
+    )
+
+    # Check that both portfolio equity curves exist.
+    assert "strategy_equity" in results.columns
+
+    assert "benchmark_equity" in results.columns
+
+    # Check that the price DataFrame has not created duplicate columns.
+    assert prices.columns.is_unique
+
+    # Check that the strategy has valid positions.
+    assert results["position"].isin([0, 1]).all()
+    
+    

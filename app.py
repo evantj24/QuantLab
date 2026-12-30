@@ -3,7 +3,13 @@ import plotly.express as px
 import streamlit as st
 
 from quantlab.market_data import get_close_prices
-from quantlab.backtester import run_momentum_backtest
+
+from quantlab.strategies import (
+    generate_momentum_signal,
+    generate_moving_average_signal
+)
+
+from quantlab.backtester import run_backtest
 from quantlab.metrics import calculate_metrics
 
 # --------------------------------------------------
@@ -53,13 +59,48 @@ with st.sidebar:
         index=2
     )
     
-    lookback_days = st.slider(
-        "Momentum lookback(trading days)",
-        min_value = 20,
-        max_value = 200,
-        value = 90,
-        step = 10
+    st.divider()
+    
+    st.header("Strategy Settings")
+    
+    strategy_name = st.selectbox(
+        "Select strategy",
+        [
+            "Momentum",
+            "Moving Average Crossover"
+        ]
     )
+    
+    if strategy_name == "Momentum":
+    
+        lookback_days = st.slider(
+            "Momentum lookback(trading days)",
+            min_value = 20,
+            max_value = 200,
+            value = 90,
+            step = 10
+        )
+    elif strategy_name == "Moving Average Crossover":
+        
+        short_window = st.slider(
+            "Short Moving Average",
+            min_value=5,
+            max_value=100,
+            value=20,
+            key="short_ma"
+    )
+
+        long_window = st.slider(
+            "Long Moving Average",
+            min_value=20,
+            max_value=300,
+            value=50,
+            key="long_ma"
+        )
+
+    st.divider()
+    
+    st.header("Portfolio Settings")
     
     initial_capital = st.number_input(
         "Initial capital ($)",
@@ -83,57 +124,113 @@ with st.sidebar:
 if not asset_ticker:
     st.error("Please enter a stock ticker.")
     st.stop()
+    
+if not benchmark_ticker:
+    st.error("Please enter a benchmark ticker.")
+    st.stop()
+
 
 # --------------------------------------------------
 # RETRIEVE MARKET DATA
 # --------------------------------------------------
 
 try:
-    
+
     with st.spinner("Retrieving market data..."):
-        
+
         asset_prices = load_prices(
             asset_ticker,
             period
-        )
-        
-        benchmark_prices = load_prices(
-            benchmark_ticker,
-            period
-        )
-        
+        ).rename(asset_ticker)
+
+        # Check whether both tickers are identical.
         if asset_ticker == benchmark_ticker:
 
-            prices = asset_prices.rename(asset_ticker).to_frame()
+            # Only one price series is needed.
+            prices = asset_prices.to_frame(
+                name=asset_ticker
+            )
+
         else:
 
+            # Retrieve the benchmark separately.
+            benchmark_prices = load_prices(
+                benchmark_ticker,
+                period
+            ).rename(benchmark_ticker)
+
+            # Combine both price series.
             prices = pd.concat(
                 [
-                    asset_prices.rename(asset_ticker),
-                    benchmark_prices.rename(benchmark_ticker)
+                    asset_prices,
+                    benchmark_prices
                 ],
                 axis=1
             )
 
         prices = prices.dropna()
-        
+
 except Exception as error:
+
+    st.error(
+        f"Unable to retrieve market data: {error}"
+    )
+
+    st.info(
+        "Check your stock tickers and internet connection."
+    )
+
+    st.stop()
+
+# --------------------------------------------------
+# GENERATE STRATEGY SIGNALS
+# --------------------------------------------------
+
+try:
     
-    st.error(f"Unable to retrieve market data: {error}")
-    st.info("Check your stock ticker and try again.")
+    if strategy_name == "Momentum":
+        
+        signals = generate_momentum_signal(
+            prices=prices[asset_ticker],
+            lookback_days=lookback_days
+        )
+        
+        strategy_description = (
+            f"A {lookback_days}-day momentum trading strategy."
+        )
+    elif strategy_name == "Moving Average Crossover":
+        
+        signals = generate_moving_average_signal(
+            prices=prices[asset_ticker],
+            short_window=short_window,
+            long_window=long_window
+        )
+        
+        strategy_description = (
+            f"A moving-average crossover strategy "
+            f"using {short_window}-day and "
+            f"{long_window}-day averages."
+        )
+        
+except ValueError as error:
+    
+    st.error(
+        f"Unable to generate trading signals: {error}"
+    )
+    
     st.stop()
     
-    
+        
 # --------------------------------------------------
 # RUN BACKTEST
 # --------------------------------------------------
 try:
     
-    results= run_momentum_backtest(
+    results= run_backtest(
         prices=prices,
         asset_ticker=asset_ticker,
         benchmark_ticker = benchmark_ticker,
-        lookback_days=lookback_days,
+        signals=signals,
         initial_capital=initial_capital,
         transaction_cost=transaction_cost_percent / 100
     )
@@ -161,21 +258,39 @@ benchmark_metrics = calculate_metrics(
 )
 
 # --------------------------------------------------
-# DASHBOARD
+# DASHBOARD HEADER
 # --------------------------------------------------
 
 st.subheader("Market Overview")
 
+if asset_ticker == benchmark_ticker:
+
+    st.info(
+        "Same-ticker comparison: your strategy is being "
+        "compared against buying and holding the same asset."
+    )
+
+else:
+
+    st.info(
+        f"Comparing {asset_ticker} against "
+        f"{benchmark_ticker}."
+    )
+
+# --------------------------------------------------
+# HISTORICAL PRICE CHART
+# --------------------------------------------------
+
 price_chart = px.line(
     prices,
     x=prices.index,
-    y=list(prices.columns),
+    y=[asset_ticker],
     labels={
         "x": "Date",
         "value": "Adjusted price ($)",
         "variable": "Asset"
     },
-    title="Historical Adjusted Closing Prices"
+    title="{asset_ticker} Historical Price"
 )
 
 st.plotly_chart(
@@ -187,7 +302,7 @@ st.plotly_chart(
 # STRATEGY PERFORMANCE
 # --------------------------------------------------
 
-st.subheader("Momentum Strategy Performance")
+st.subheader(f"{strategy_name} Performance")
 
 col1, col2, col3, col4, col5 = st.columns(5)
 
@@ -225,7 +340,7 @@ col5.metric(
 st.subheader("Strategy vs Benchmark")
 
 st.write(
-    f"Comparing our momentum strategy against "
+    f"Comparing our {strategy_name} against "
     f"buy-and-hold {benchmark_ticker}."
 )
 
@@ -233,7 +348,7 @@ chart_data = results[
     ["strategy_equity", "benchmark_equity"]
 ].rename(
     columns={
-        "strategy_equity": "Momentum Strategy",
+        "strategy_equity": f"{strategy_name} Strategy",
         "benchmark_equity": f"{benchmark_ticker} Buy & Hold"
     }
 )
@@ -262,71 +377,164 @@ st.plotly_chart(
 )   
 
 # --------------------------------------------------
-# BENCHMARK METRICS
+# PERFORMANCE COMPARISON TABLE
 # --------------------------------------------------
 
-st.subheader("Benchmark Performance")
+st.subheader("Performance Comparison")
 
-benchmark_col1, benchmark_col2, benchmark_col3 = st.columns(3)
-
-benchmark_col1.metric(
-    "Total Return",
-    f"{benchmark_metrics['total_return']:.2%}"
+comparison = pd.DataFrame(
+    {
+        strategy_name: strategy_metrics,
+        f"{benchmark_ticker} Buy & Hold": benchmark_metrics
+    }
 )
 
-benchmark_col2.metric(
-    "Annualised Return",
-    f"{benchmark_metrics['cagr']:.2%}"
+st.dataframe(
+    comparison.style.format("{:.2%}"),
+    use_container_width=True
 )
 
-benchmark_col3.metric(
-    "Sharpe Ratio",
-    (
-        "N/A"
-        if pd.isna(benchmark_metrics["sharpe_ratio"])
-        else f"{benchmark_metrics['sharpe_ratio']:.2f}"
+# --------------------------------------------------
+# DRAWDOWN ANALYSIS
+# --------------------------------------------------
+
+st.subheader("Drawdown Analysis")
+
+def calculate_drawdown(
+    equity_curve: pd.Series,
+    initial_capital: float
+) -> pd.Series:
+    
+    # Include initial capital when calculating the running peak
+    starting_value = pd.Series([initial_capital])
+    
+    equity_values = equity_curve.reset_index(drop=True)
+    
+    complete_equity = pd.concat(
+        [starting_value, equity_values],
+        ignore_index = True
     )
+    
+    running_peak = complete_equity.cummax()
+    
+    drawdown = (
+        complete_equity / running_peak
+    ) - 1
+    
+    # Remove the artificial starting observation.
+    return pd.Series(
+        drawdown.iloc[1:].to_numpy(),
+        index=equity_curve.index,
+        name="Drawdown"
+    )
+    
+drawdown_data = pd.DataFrame(
+    {
+        strategy_name: calculate_drawdown(
+            results["strategy_equity"],
+            initial_capital
+        ),
+
+        f"{benchmark_ticker} Buy & Hold": calculate_drawdown(
+            results["benchmark_equity"],
+            initial_capital
+        )
+    }
+)
+
+drawdown_chart = px.area(
+    drawdown_data,
+    x=drawdown_data.index,
+    y=list(drawdown_data.columns),
+    labels={
+        "x": "Date",
+        "value": "Drawdown",
+        "variable": "Portfolio"
+    },
+    title = "Portfolio Drawdowns"
+)
+
+drawdown_chart.update_layout(
+    yaxis_tickformat=".0%",
+    hovermode="x unified"
+)
+
+st.plotly_chart(
+    drawdown_chart,
+    use_container_width=True
 )
 
 # --------------------------------------------------
 # RECENT TRADING DATA
 # --------------------------------------------------
 
-st.subheader("Recent Strategy Data")
-
 display_columns = [
-    "asset_price",
-    "momentum",
+    asset_ticker,
     "signal",
     "position",
+    "trades",
+    "asset_return",
     "strategy_return",
     "strategy_equity"
 ]
 
-st.dataframe(
-    results[display_columns].tail(10),
-    use_container_width=True
+if strategy_name == "Momentum" : 
+    
+    results["momentum"] = (
+        prices[asset_ticker]
+        .pct_change(periods=lookback_days)
+        .reindex(results.index)
+    )
+    
+    display_columns.insert(
+        1,
+        "momentum"
+    )
+    
+formatted_comparison = (
+    comparison.style
+
+    .format(
+        "{:.2%}",
+        subset=pd.IndexSlice[
+            [
+                "total_return",
+                "cagr",
+                "volatility",
+                "max_drawdown"
+            ],
+            :
+        ]
+    )
+
+    .format(
+        "{:.2f}",
+        subset=pd.IndexSlice[
+            ["sharpe_ratio"],
+            :
+        ]
+    )
 )
 
+st.dataframe(
+    formatted_comparison,
+    use_container_width=True
+)
 # --------------------------------------------------
 # STRATEGY EXPLANATION
 # --------------------------------------------------
 
 st.subheader("How the Strategy Works")
 
+st.write(strategy_description)
+
 st.write(
-    f"""
-    This strategy uses a {lookback_days}-day momentum signal.
-
-    If the historical momentum is positive, the strategy
-    holds the selected stock.
-
-    If momentum is zero or negative, the strategy holds cash.
-
-    Positions are based on the previous trading day's signal
-    to avoid look-ahead bias.
+    """
+    Trading positions are based on the previous trading
+    day's signal to avoid look-ahead bias.
 
     Transaction costs are included in the simulation.
+    The benchmark assumes a buy-and-hold investment.
     """
 )
 
