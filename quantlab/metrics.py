@@ -5,17 +5,31 @@ def calculate_metrics(
     daily_returns : pd.Series,
     equity_curve: pd.Series,
     initial_capital: float,
-    risk_free_rate: float = 0.0
+    risk_free_rate: float = 0.0,
+    periods_per_year: int = 252
 )->dict:
     
+    # Validate inputs.
     if initial_capital <=0:
         raise ValueError("Initial capital must be positive.")
     
+    if periods_per_year <= 0:
+        raise ValueError(
+            "Periods per year must be positive."
+        )
+        
+    if equity_curve.empty:
+        raise ValueError(
+            "Equity curve is empty."
+        )
+    
+    # Remove missing returns.
     returns = daily_returns.dropna()
 
     if returns.empty:
         raise ValueError("No returns available for analysis.")
 
+    # Get the final portfolio value.
     final_value = float(equity_curve.iloc[-1])
     
     # Total return.
@@ -24,13 +38,18 @@ def calculate_metrics(
     # Annualised return.
     years = len(returns)/252
     
-    cagr = ((final_value / initial_capital) ** (1/years)) - 1
+    if final_value > 0:
+        cagr = ((final_value / initial_capital) ** (1/years)) - 1
+    
+    else:
+        
+        cagr = -1.0
     
     # Annualised volatility.
     daily_volatility = returns.std(ddof=1)
     
     annual_volatility = (
-        daily_volatility * np.sqrt(252)
+        daily_volatility * np.sqrt(periods_per_year)
     )    
     
     # Sharpe ratio
@@ -38,7 +57,7 @@ def calculate_metrics(
         sharpe_ratio = float("nan")
     else:
         annual_excess_return = (
-            returns.mean() * 252 - risk_free_rate
+            returns.mean() * periods_per_year - risk_free_rate
         )
         
         sharpe_ratio = (
@@ -70,3 +89,5 @@ def calculate_metrics(
         "sharpe_ratio" : float(sharpe_ratio),
         "max_drawdown": float(max_drawdown)
     }
+    
+
