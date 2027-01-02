@@ -1,5 +1,7 @@
 import pandas as pd
 
+from quantlab.backtester import run_multi_asset_backtest
+
 from quantlab.backtester import run_momentum_backtest
 
 def test_momentum_backtest():
@@ -152,5 +154,73 @@ def test_same_asset_and_benchmark():
 
     # Check that the strategy has valid positions.
     assert results["position"].isin([0, 1]).all()
+    
+    
+def test_multi_asset_backtest():
+
+    # Create 120 artificial calendar days.
+    dates = pd.date_range(
+        start="2024-01-01",
+        periods=120,
+        freq="D"
+    )
+
+    # Create two artificial assets.
+    asset_prices = pd.DataFrame(
+        {
+            "AAPL": [100 + i for i in range(120)],
+            "BTC-USD": [100 + (2 * i) for i in range(120)]
+        },
+        index=dates
+    )
+
+    # Use AAPL as the benchmark.
+    benchmark_prices = asset_prices["AAPL"]
+
+    results = run_multi_asset_backtest(
+        asset_prices=asset_prices,
+        benchmark_prices=benchmark_prices,
+        lookback_days=20,
+        top_n=1,
+        rebalance_days=30,
+        initial_capital=10000,
+        transaction_cost=0.001
+    )
+
+    # Check that the backtest generated results.
+    assert not results.empty
+
+    # Check that both equity curves exist.
+    assert "strategy_equity" in results.columns
+
+    assert "benchmark_equity" in results.columns
+
+    # Check that benchmark prices produce the correct returns.
+    expected_returns = (
+        benchmark_prices.pct_change(
+            fill_method=None
+        ).fillna(0.0)
+    )
+
+    pd.testing.assert_series_equal(
+        results["benchmark_return"],
+        expected_returns,
+        check_names=False
+    )
+
+    # Check that portfolio weights never exceed 100%.
+    weight_columns = [
+        "weight_AAPL",
+        "weight_BTC-USD"
+    ]
+
+    assert (
+        results[weight_columns].sum(axis=1) <= 1.0
+    ).all()
+
+    # Check that portfolio values remain positive.
+    assert (results["strategy_equity"] > 0).all()
+
+    assert (results["benchmark_equity"] > 0).all()
     
     
